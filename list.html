@@ -191,9 +191,12 @@
                     return;
                 }
                 try {
-                    const snapshot = await db.collection('invisalign_forms').orderBy('createdAt', 'desc').get();
+                    // Klinik süzgeci zorunlu (kurallar); sıralama burada yapılır, bileşik dizin gerekmez.
+                    const snapshot = await (await RxAuth.formsQuery()).get();
                     allForms = [];
                     snapshot.forEach(doc => allForms.push({ id: doc.id, ...doc.data() }));
+                    const when = f => (f.createdAt && f.createdAt.seconds) || Infinity;
+                    allForms.sort((a, b) => when(b) - when(a));
                     render();
                 } catch (error) {
                     console.error('Formları yükleme hatası:', error);
@@ -402,6 +405,7 @@
                     if (!ok) return;
                 }
                 if (!confirm(`"${label}" adlı hastanın formunu silmek istediğinizden emin misiniz?`)) return;
+                if (RxAuth.blockWrite()) return;
                 try {
                     await db.collection('invisalign_forms').doc(id).delete();
                     RX.toast(`Silindi: ${label}`);
@@ -413,6 +417,7 @@
             }
             async function undoCheckIn(id, label) {
                 if (!confirm(`"${label}" adlı hastanın girişini iptal etmek istediğinizden emin misiniz?`)) return;
+                if (RxAuth.blockWrite()) return;
                 try {
                     await db.collection('invisalign_forms').doc(id).update({ checked_in: false, checked_in_at: null });
                     RX.toast(`Giriş iptal edildi: ${label}`);

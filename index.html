@@ -191,7 +191,7 @@
             async function loadStats() {
                 if (typeof db === 'undefined' || !db) return;
                 try {
-                    const snap = await db.collection('invisalign_forms').orderBy('createdAt', 'desc').get();
+                    const snap = await (await RxAuth.formsQuery()).get();
                     let pending = 0, doneToday = 0, oldest = null;
                     const today = new Date(); today.setHours(0, 0, 0, 0);
                     snap.forEach(doc => {

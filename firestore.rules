@@ -1,18 +1,24 @@
 rules_version = '2';
 
-// Rxalign Firestore kuralları (proje: invisalign-forms).
+// Rxalign Firestore kuralları, sürüm 2: klinik ayrımı + deneme/lisans + yönetim (proje: invisalign-forms).
 // Yayınlama: Firebase konsolu > Firestore Database > Rules > bu dosyanın içeriğini yapıştır > Publish
 // (ya da `firebase deploy --only firestore:rules`; firebase.json bu dosyayı gösterir).
+// Önceki sürümler: docs/firestore.rules.onceki-2026-02-10.txt (herkese açık), git geçmişinde sürüm 1 (yalnız üyelik).
 //
-// İlke: yalnızca giriş yapmış VE rxalign_users/{uid} belgesi olan hesaplar okur/yazar.
-// Yalnız "giriş yapmış" yetmez: e-posta/şifre sağlayıcısı açıkken herkese açık web API anahtarıyla
-// herkes kendine hesap açabilir; üyelik belgesi bunu keser. Belgeleri klinik yöneticisi konsoldan açar.
+// Hesap kaydı rxalign_users/<uid>:
+//   email, name, clinicId, role (owner|member), status (active|pending|revoked), plan (trial|free|paid|admin),
+//   expiresAt (timestamp; yoksa ya da null ise süresiz), maxDevices (0 = sınırsız), devices { <tarayıcı kimliği>: {name, at} },
+//   createdAt, lastSeenAt, note.
+// Kurallar:
+//   - Formlar ve ayarlar yalnız aynı klinikteki etkin hesaplara açıktır (clinicId eşleşmesi).
+//   - Süresi dolan hesap kendi kliniğinin kayıtlarını okur, yazamaz.
+//   - Google ile ilk kez giren kişi yalnız kendi kliniğinde (clinicId = uid), rxalign_config/app ayarlarının izin verdiği
+//     deneme kaydını kendisi açabilir. Başka bir kliniğe kendini ekleyemez.
+//   - Yönetim: rxalign_config/admins belgesindeki e-postalar (yalnız konsoldan yazılır) hesap kayıtlarını ve ayarları
+//     yönetir; hasta formlarına yönetici olarak erişemez.
 //
-// SIRALAMA: Bu kurallar IDS Yardımcısı eklentisinin token'lı sürümü (0.34.0+) sahadaki tüm bilgisayarlara
-// kurulup giriş yapıldıktan SONRA yayınlanır; eski eklentiler (0.33.x) kimliksiz okuduğundan kurallar
-// kapanınca kayıtlı form listesi okunamaz.
-//
-// Çok kiracılı aşamada (docs/guvenlik-plani.md) isMember() yerine sameClinic() koşulu gelecek.
+// SIRALAMA: Bu sürüm, tüm formlara clinicId yazıldıktan (göç) ve eklentinin klinik süzgeçli sürümü sahadaki
+// bilgisayarlara kurulduktan SONRA yayınlanır (docs/lisans-plani.md).
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -21,26 +27,114 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    // Üyelik belgesi: rxalign_users/<Authentication UID>
-    function isMember() {
+    function userPath(uid) {
+      return /databases/$(database)/documents/rxalign_users/$(uid);
+    }
+
+    function isAdmin() {
       return signedIn()
-        && exists(/databases/$(database)/documents/rxalign_users/$(request.auth.uid));
+        && request.auth.token.email_verified == true
+        && request.auth.token.email in get(/databases/$(database)/documents/rxalign_config/admins).data.emails;
     }
 
-    // Üye yalnızca kendi kaydını okur; yazma yalnız konsoldan (Admin SDK kuralları atlar).
+    // Etkin hesabın kaydı (yoksa null). Eski kayıtlarda status yoksa etkin sayılır.
+    function me() {
+      return signedIn() && exists(userPath(request.auth.uid))
+        ? get(userPath(request.auth.uid)).data
+        : null;
+    }
+
+    function activeMember(u) {
+      return u != null && u.get('status', 'active') == 'active' && u.get('clinicId', '') != '';
+    }
+
+    function unexpired(u) {
+      return u.get('expiresAt', null) == null || u.expiresAt > request.time;
+    }
+
+    // Kendi kliniğinin kaydını okuyabilir mi
+    function canRead(clinicId) {
+      let u = me();
+      return activeMember(u) && u.clinicId == clinicId;
+    }
+
+    // Kendi kliniğine yazabilir mi (süre dolmamış)
+    function canWrite(clinicId) {
+      let u = me();
+      return activeMember(u) && u.clinicId == clinicId && unexpired(u);
+    }
+
+    function appConfig() {
+      return get(/databases/$(database)/documents/rxalign_config/app).data;
+    }
+
+    // Google ile ilk girişte kişinin kendi açtığı deneme kaydı
+    function validTrial(uid) {
+      let d = request.resource.data;
+      let c = appConfig();
+      return request.auth.uid == uid
+        && request.auth.token.firebase.sign_in_provider == 'google.com'
+        && request.auth.token.email_verified == true
+        && c.signup in ['open', 'approval']
+        && d.keys().hasOnly(['email', 'name', 'clinicId', 'role', 'plan', 'status', 'expiresAt', 'maxDevices',
+                             'devices', 'createdAt', 'lastSeenAt'])
+        && d.email == request.auth.token.email
+        && d.name is string && d.name.size() <= 200
+        && d.clinicId == uid
+        && d.role == 'owner'
+        && d.plan == 'trial'
+        && d.status == (c.signup == 'open' ? 'active' : 'pending')
+        && d.expiresAt is timestamp
+        && d.expiresAt <= request.time + duration.value(c.trialDays, 'd')
+        && d.maxDevices == c.defaultDevices
+        && d.devices == {}
+        && d.createdAt == request.time
+        && d.lastSeenAt == request.time;
+    }
+
+    // Kişinin kendi kaydında değiştirebildikleri: tarayıcı ekleme (çıkarma yalnız yönetici), son görülme
+    function validSelfUpdate() {
+      let before = resource.data.get('devices', {});
+      let after = request.resource.data.get('devices', {});
+      let max = resource.data.get('maxDevices', 0);
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['devices', 'lastSeenAt'])
+        && after.keys().hasAll(before.keys())
+        && (max == 0 || after.size() <= max)
+        && request.resource.data.lastSeenAt == request.time;
+    }
+
     match /rxalign_users/{uid} {
-      allow read: if signedIn() && request.auth.uid == uid;
-      allow write: if false;
+      allow get: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if validTrial(uid) || isAdmin();
+      allow update: if (signedIn() && request.auth.uid == uid && validSelfUpdate()) || isAdmin();
+      allow delete: if isAdmin();
     }
 
-    // Hasta formları (site + eklenti). Eklenti yalnız okur; site okur/yazar.
+    // Uygulama ayarları (app: trialDays, signup, defaultDevices). admins belgesi yalnız konsoldan yazılır.
+    match /rxalign_config/{docId} {
+      allow read: if signedIn() && (docId == 'app' || isAdmin());
+      allow write: if docId == 'app' && isAdmin()
+        && request.resource.data.signup in ['open', 'approval', 'closed']
+        && request.resource.data.trialDays is int && request.resource.data.trialDays >= 1 && request.resource.data.trialDays <= 365
+        && request.resource.data.defaultDevices is int && request.resource.data.defaultDevices >= 0;
+    }
+
+    // Hasta formları (site + eklenti). Liste sorguları where('clinicId', '==', <klinik>) ile yapılmak zorunda.
     match /invisalign_forms/{formId} {
-      allow read, write: if isMember();
+      allow read: if canRead(resource.data.clinicId);
+      allow create: if canWrite(request.resource.data.clinicId);
+      allow update: if canWrite(resource.data.clinicId)
+        && request.resource.data.clinicId == resource.data.clinicId;
+      allow delete: if canWrite(resource.data.clinicId);
     }
 
-    // Klinik ayarları: form varsayılanları (form_defaults) ve arayüz (ui).
+    // Klinik ayarları: <ad>_<clinicId> (form_defaults_fgo, ui_fgo ...).
     match /rxalign_settings/{docId} {
-      allow read, write: if isMember();
+      allow read: if signedIn() && me() != null && docId in ['ui_' + me().clinicId, 'form_defaults_' + me().clinicId]
+        && canRead(me().clinicId);
+      allow write: if signedIn() && me() != null && docId in ['ui_' + me().clinicId, 'form_defaults_' + me().clinicId]
+        && canWrite(me().clinicId);
     }
 
     // Diğer her şey kapalı.

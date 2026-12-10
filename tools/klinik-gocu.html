@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex">
+    <title>Klinik göçü - Rxalign</title>
+    <style>
+        body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background: #F6F5F1; color: #2A2F3A; margin: 0; }
+        main { max-width: 720px; margin: 0 auto; padding: 32px 16px; display: flex; flex-direction: column; gap: 16px; }
+        h1 { margin: 0; font-size: 22px; }
+        p, li { font-size: 14px; line-height: 1.55; }
+        .card { background: #fff; border: 1px solid #D9D7D0; border-radius: 16px; padding: 18px; }
+        button { height: 42px; padding: 0 18px; border-radius: 12px; border: 1px solid transparent; font: inherit; font-weight: 700; cursor: pointer;
+            background: linear-gradient(180deg, #E8524C, #D63B36); color: #fff; }
+        button[disabled] { opacity: .5; cursor: default; }
+        pre { background: #111317; color: #E6E6E6; padding: 12px; border-radius: 12px; font-size: 12px; white-space: pre-wrap; max-height: 320px; overflow: auto; }
+    </style>
+</head>
+<body>
+<main>
+    <h1>Klinik ayrımı göçü (tek seferlik)</h1>
+    <div class="card">
+        <p>Bu sayfa, kliniğinizin mevcut hasta formlarına klinik kimliği yazar. Yeni kurallar (sürüm 2) yalnız klinik kimliği
+            hesabınızınkiyle aynı olan formları gösterir. Göç, sürüm 1 kuralları yayındayken yapılır.</p>
+        <ol>
+            <li><strong>Yedek indir:</strong> tüm formlar ve ayarlar bu bilgisayara JSON dosyası olarak iner. Dosyada hasta bilgisi vardır; güvenli yerde saklayın.</li>
+            <li><strong>Göçü başlat:</strong> klinik kimliği olmayan her forma <code id="cidLabel">…</code> yazılır, ayarlar klinik başına kopyalanır.
+                Var olan alanlar değişmez; tekrar çalıştırmak zararsızdır.</li>
+        </ol>
+        <p>Giriş yapılan hesap: <strong data-rx-account></strong> · Klinik: <strong id="cidValue">…</strong></p>
+        <p><button id="backupBtn" disabled>1. Yedek indir</button> <button id="migrateBtn" disabled>2. Göçü başlat</button></p>
+    </div>
+    <pre id="log">Hesap bekleniyor…</pre>
+</main>
+
+<script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
+<script src="../firebase-config.js"></script>
+<script src="../js/auth.js"></script>
+<script>
+(function () {
+    'use strict';
+    const $ = id => document.getElementById(id);
+    const store = () => firebase.firestore();
+    const SETTINGS = ['ui', 'form_defaults'];
+    let clinicId = '';
+    let backedUp = false;
+
+    function log(line) {
+        const el = $('log');
+        el.textContent = (el.textContent === 'Hesap bekleniyor…' ? '' : el.textContent + '\n') + line;
+        el.scrollTop = el.scrollHeight;
+    }
+
+    function plain(value) {
+        if (value && typeof value.toDate === 'function') return { _timestamp: value.toDate().toISOString() };
+        if (Array.isArray(value)) return value.map(plain);
+        if (value && typeof value === 'object') {
+            const out = {};
+            Object.keys(value).forEach(k => { out[k] = plain(value[k]); });
+            return out;
+        }
+        return value;
+    }
+
+    async function readAll() {
+        const forms = [];
+        (await store().collection('invisalign_forms').get()).forEach(d => forms.push({ id: d.id, data: d.data() }));
+        const settings = {};
+        for (const name of SETTINGS) {
+            for (const id of [name, name + '_' + clinicId]) {
+                const snap = await store().collection('rxalign_settings').doc(id).get();
+                if (snap.exists) settings[id] = snap.data();
+            }
+        }
+        return { forms, settings };
+    }
+
+    $('backupBtn').addEventListener('click', async () => {
+        $('backupBtn').disabled = true;
+        try {
+            log('Okunuyor…');
+            const { forms, settings } = await readAll();
+            const payload = { exportedAt: new Date().toISOString(), project: 'invisalign-forms', clinicId,
+                forms: forms.map(f => ({ id: f.id, data: plain(f.data) })), settings: plain(settings) };
+            const blob = new Blob([JSON.stringify(payload, null, 1)], { type: 'application/json' });
+            const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = `rxalign-yedek-${stamp}.json`;
+            document.body.appendChild(a);
+            a.click();
+            setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+            const missing = forms.filter(f => !f.data.clinicId).length;
+            log(`Yedek indirildi: ${forms.length} form (${missing} tanesinde klinik kimliği yok), ${Object.keys(settings).length} ayar belgesi.`);
+            backedUp = true;
+            $('migrateBtn').disabled = false;
+        } catch (err) {
+            log('Yedek alınamadı: ' + err.message);
+        } finally {
+            $('backupBtn').disabled = false;
+        }
+    });
+
+    $('migrateBtn').addEventListener('click', async () => {
+        if (!backedUp) { log('Önce yedek indirin.'); return; }
+        if (!confirm(`Klinik kimliği olmayan tüm formlara "${clinicId}" yazılacak. Devam edilsin mi?`)) return;
+        $('migrateBtn').disabled = true;
+        try {
+            const { forms, settings } = await readAll();
+            const todo = forms.filter(f => !f.data.clinicId);
+            const other = forms.filter(f => f.data.clinicId && f.data.clinicId !== clinicId);
+            if (other.length) log(`Uyarı: ${other.length} form başka bir klinik kimliği taşıyor; dokunulmadı.`);
+            for (let i = 0; i < todo.length; i += 400) {
+                const batch = store().batch();
+                todo.slice(i, i + 400).forEach(f => batch.update(store().collection('invisalign_forms').doc(f.id), { clinicId }));
+                await batch.commit();
+                log(`Forma klinik yazıldı: ${Math.min(i + 400, todo.length)} / ${todo.length}`);
+            }
+            if (!todo.length) log('Klinik kimliği eksik form yok.');
+            for (const name of SETTINGS) {
+                const target = name + '_' + clinicId;
+                if (settings[target]) { log(`Ayar zaten var: ${target}`); continue; }
+                if (!settings[name]) { log(`Kopyalanacak ayar yok: ${name}`); continue; }
+                await store().collection('rxalign_settings').doc(target).set(settings[name]);
+                log(`Ayar kopyalandı: ${name} → ${target}`);
+            }
+            const after = (await readAll()).forms;
+            const left = after.filter(f => !f.data.clinicId).length;
+            log(left ? `Bitti, ancak ${left} form hâlâ klinik kimliksiz (bu sırada yeni kayıt açılmış olabilir); yeniden çalıştırın.`
+                : `Bitti: ${after.length} formun tamamında klinik kimliği var.`);
+        } catch (err) {
+            log('Göç durdu: ' + err.message + ' (yapılanlar kalıcıdır; yeniden çalıştırmak güvenlidir)');
+        } finally {
+            $('migrateBtn').disabled = false;
+        }
+    });
+
+    RxAuth.ready().then(account => {
+        clinicId = account.clinicId;
+        $('cidValue').textContent = clinicId;
+        $('cidLabel').textContent = `clinicId: "${clinicId}"`;
+        $('backupBtn').disabled = false;
+        log('Hazır. Önce yedek indirin.');
+    });
+})();
+</script>
+</body>
+</html>

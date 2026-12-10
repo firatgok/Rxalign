@@ -15,7 +15,7 @@
 // ---------------------------------------------------------------------
 
 // Kayıttaki form alanı olmayan anahtarlar
-const META_KEYS = ['createdAt', 'updatedAt', 'checked_in', 'checked_in_at'];
+const META_KEYS = ['createdAt', 'updatedAt', 'checked_in', 'checked_in_at', 'clinicId'];
 
 // Görüntüleme / düzenleme için yüklenen kayıt (güncellemede silinen alanları bulmak için)
 let loadedFormData = null;
@@ -851,7 +851,11 @@ async function saveFormToFirebase() {
     }
     if (!formData.form_turu) formData.form_turu = 'yeni_hasta';
 
+    if (window.RxAuth && RxAuth.blockWrite()) return;
+
     const cleanedData = cleanFormData(formData);
+    // Kliniğe bağlama: kurallar clinicId == hesabın kliniği şartını arar
+    cleanedData.clinicId = await RxAuth.clinicId();
     cleanedData.createdAt = firebase.firestore.FieldValue.serverTimestamp();
     cleanedData.updatedAt = firebase.firestore.FieldValue.serverTimestamp();
 
@@ -875,6 +879,7 @@ async function saveFormToFirebase() {
 // Mevcut kaydı güncelle (kaldırılan alanlar Firestore'dan da silinir)
 async function updateFormData(formId) {
     if (!confirm('Formdaki değişiklikleri kaydetmek istediğinizden emin misiniz?')) return;
+    if (window.RxAuth && RxAuth.blockWrite()) return;
 
     const saveBtn = document.getElementById('saveBtn');
     try {
@@ -1255,6 +1260,19 @@ async function generatePDF() {
             });
         }
 
+        // Her sayfanın altına lisans satırı
+        if (window.RxAuth && RxAuth.licenseLine) {
+            const line = RxAuth.licenseLine();
+            const pages = doc.internal.getNumberOfPages();
+            for (let i = 1; i <= pages; i++) {
+                doc.setPage(i);
+                doc.setFontSize(7);
+                doc.setFont('helvetica', 'normal');
+                doc.setTextColor(150, 150, 150);
+                doc.text(line, 105, 292, { align: 'center' });
+            }
+        }
+
         doc.save(fileName);
         showToast('✓ PDF oluşturuldu');
     } catch (error) {
@@ -1431,6 +1449,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 alert('Form ID bulunamadı!');
                 return;
             }
+            if (window.RxAuth && RxAuth.blockWrite()) return;
             // Giriş yapılmış formda: uyarıyla girişi iptal et
             if (this.dataset.checkedIn) {
                 if (!confirm('DİKKAT: Bu hastanın girişi yapılmış görünüyor.\n\nGirişi iptal etmek istediğinizden emin misiniz? Form tekrar "giriş yapılmadı" durumuna döner.')) return;

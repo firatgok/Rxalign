@@ -697,9 +697,14 @@ function decodeFields(fields, prefix = "", out = {}) {
   return out;
 }
 
-async function firestoreGet(url) {
+// init: POST gövdesi (runQuery). Token varsa Bearer ile, 401'de bir kez yenileyip yeniden dener.
+async function firestoreGet(url, init) {
   let token = await getIdToken(false);
-  const withToken = (t) => fetch(url, t ? { headers: { Authorization: `Bearer ${t}` } } : undefined);
+  const withToken = (t) => {
+    const headers = { ...(init && init.headers) };
+    if (t) headers.Authorization = `Bearer ${t}`;
+    return fetch(url, { ...init, headers });
+  };
   let response = await withToken(token);
   if (token && response.status === 401) {
     token = await getIdToken(true);
@@ -707,21 +712,74 @@ async function firestoreGet(url) {
   }
   if (response.status === 401 || response.status === 403) {
     throw new Error(token
-      ? "Rxalign hesabının (" + ((await authState())?.email || "?") + ") kayıtlara erişim izni yok; hesabın klinik listesine (rxalign_users) eklenmesi gerekir."
+      ? "Rxalign hesabının (" + ((await authState())?.email || "?") + ") kayıtlara erişim izni yok: hesap kapatılmış, onay bekliyor ya da bir kliniğe bağlı değil. Rxalign sitesine aynı hesapla girip durumu görebilirsiniz."
       : "Kayıtlı formlar giriş istiyor: eklenti simgesine tıklayıp ayarlardan Rxalign hesabıyla giriş yapın.");
   }
   if (!response.ok) throw new Error(`Firestore ${response.status}`);
   return response.json();
 }
 
+// ---------- Klinik süzgeci ----------
+// Kurallar (firestore.rules sürüm 2) her hesabı kendi kliniğinin formlarına sınırlar; liste sorgusu
+// where clinicId == <hesabın kliniği> ile yapılmak zorunda. Klinik, hesabın rxalign_users/<uid> kaydından okunur
+// ve oturumla birlikte saklanır (uid değişince yeniden okunur).
+const DOCS_URL = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents`;
+
+async function clinicIdFor() {
+  const state = await authState();
+  if (!state || !state.uid) return "";
+  if (state.clinicId && state.clinicUid === state.uid) return state.clinicId;
+  const doc = await firestoreGet(`${DOCS_URL}/rxalign_users/${encodeURIComponent(state.uid)}?key=${FIREBASE_API_KEY}`);
+  const clinicId = decodeFields(doc.fields || {}).clinicId || "";
+  const latest = await authState();
+  if (latest && latest.uid === state.uid) await setAuthState({ ...latest, clinicId, clinicUid: state.uid });
+  return clinicId;
+}
+
+async function runFormsQuery(clinicId, fields, limit) {
+  const structuredQuery = {
+    from: [{ collectionId: "invisalign_forms" }],
+    where: { fieldFilter: { field: { fieldPath: "clinicId" }, op: "EQUAL", value: { stringValue: clinicId } } },
+    select: { fields: fields.map((f) => ({ fieldPath: f })) },
+  };
+  if (limit) structuredQuery.limit = limit;
+  const rows = await firestoreGet(`${DOCS_URL}:runQuery?key=${FIREBASE_API_KEY}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ structuredQuery }),
+  });
+  return (Array.isArray(rows) ? rows : [])
+    .filter((r) => r.document)
+    .map((r) => ({ id: r.document.name.split("/").pop(), ...decodeFields(r.document.fields || {}) }));
+}
+
 // Ayarlar sayfasındaki "Bağlantıyı sına": tek belge okur; token'lı mı okunduğunu bildirir.
 async function testFormsAccess() {
   const token = await getIdToken(false);
+  if (token) {
+    const clinicId = await clinicIdFor();
+    if (clinicId) {
+      const rows = await runFormsQuery(clinicId, ["checked_in"], 1);
+      return { authenticated: true, clinicId, documents: rows.length };
+    }
+  }
   const page = await firestoreGet(`${FORMS_URL}?pageSize=1&mask.fieldPaths=checked_in&key=${FIREBASE_API_KEY}`);
   return { authenticated: !!token, documents: (page.documents || []).length };
 }
 
 async function listForms() {
+  const clinicId = (await getIdToken(false)) ? await clinicIdFor() : "";
+  if (clinicId) {
+    const records = await runFormsQuery(clinicId, LIST_FIELDS);
+    if (records.length) return records;
+    // Geçiş dönemi: formlara clinicId henüz yazılmamışsa düz liste (sürüm 1 kurallarında açık) denenir.
+    try { return await listAllForms(); } catch (e) { return records; }
+  }
+  return listAllForms();
+}
+
+// Süzgeçsiz liste: yalnız sürüm 1 kurallarında (ya da giriş yokken eski açık kurallarda) çalışır.
+async function listAllForms() {
   const mask = LIST_FIELDS.map((f) => `mask.fieldPaths=${f}`).join("&");
   const records = [];
   let pageToken = "";

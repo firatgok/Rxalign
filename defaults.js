@@ -71,14 +71,16 @@ function writeDefaultsCache() {
     } catch (e) { /* özel pencere vb. */ }
 }
 
-function defaultsRef() {
-    return (typeof db !== 'undefined' && db) ? db.collection(DEFAULTS_COLLECTION).doc(DEFAULTS_DOC) : null;
+// Klinik başına belge: rxalign_settings/form_defaults_<clinicId> (js/auth.js RxAuth.settingsRef)
+async function defaultsRef() {
+    if (typeof db === 'undefined' || !db || !window.RxAuth) return null;
+    return RxAuth.settingsRef(DEFAULTS_DOC);
 }
 
 // Önce yerel kopya, sonra Firestore (varsa üzerine yazar)
 async function loadFormDefaults() {
     formDefaults = readDefaultsCache();
-    const ref = defaultsRef();
+    const ref = await defaultsRef();
     if (ref) {
         try {
             const snap = await ref.get();
@@ -107,13 +109,13 @@ async function saveFormDefault(key, data) {
     const entry = { json: JSON.stringify(data), updatedAt: Date.now() };
     formDefaults[key] = entry;
     writeDefaultsCache();
-    const ref = defaultsRef();
+    const ref = await defaultsRef();
     if (ref) await ref.set({ [key]: entry }, { merge: true });
 }
 
 async function deleteFormDefault(key) {
     delete formDefaults[key];
     writeDefaultsCache();
-    const ref = defaultsRef();
+    const ref = await defaultsRef();
     if (ref) await ref.set({ [key]: firebase.firestore.FieldValue.delete() }, { merge: true });
 }

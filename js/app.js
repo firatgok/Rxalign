@@ -162,12 +162,14 @@ const RX = (() => {
     function writeUiCache() {
         try { localStorage.setItem(UI_CACHE_KEY, JSON.stringify(uiSettings || {})); } catch (e) { /* yoksay */ }
     }
-    function uiRef() {
-        return (typeof db !== 'undefined' && db) ? db.collection('rxalign_settings').doc('ui') : null;
+    // Klinik başına belge: rxalign_settings/ui_<clinicId> (js/auth.js RxAuth.settingsRef)
+    async function uiRef() {
+        if (typeof db === 'undefined' || !db || !window.RxAuth) return null;
+        return RxAuth.settingsRef('ui');
     }
     async function loadUiSettings() {
         uiSettings = { ...UI_DEFAULTS, ...readUiCache() };
-        const ref = uiRef();
+        const ref = await uiRef();
         if (ref) {
             try {
                 const snap = await ref.get();
@@ -187,7 +189,7 @@ const RX = (() => {
         if (!uiSettings) uiSettings = { ...UI_DEFAULTS, ...readUiCache() };
         uiSettings[key] = value;
         writeUiCache();
-        const ref = uiRef();
+        const ref = await uiRef();
         if (ref) await ref.set({ [key]: value, updatedAt: Date.now() }, { merge: true });
     }
 

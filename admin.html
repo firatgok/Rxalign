@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#F6F5F1">
+    <meta name="robots" content="noindex">
+    <title>Yönetim - Rxalign</title>
+    <script src="js/theme.js"></script>
+    <link rel="icon" type="image/png" href="images/favicon.png">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="css/app.css">
+    <style>
+        .adm-main { max-width: 1180px; margin: 0 auto; padding: 24px 16px 64px; display: flex; flex-direction: column; gap: 20px; }
+        .adm-main h1 { margin: 0; font-size: 24px; font-weight: 800; letter-spacing: -0.02em; }
+        .adm-main h2 { margin: 0 0 12px; font-size: 16px; font-weight: 800; }
+        .adm-sub { margin: 4px 0 0; color: var(--muted, #6B7280); font-size: 14px; }
+        .adm-card { background: var(--surface, #fff); border: 1px solid var(--line, #D9D7D0); border-radius: var(--r-panel, 18px); padding: 18px; }
+        .adm-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+        .adm-field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; }
+        .adm-field input, .adm-field select, .adm-field textarea, .adm-tools input, .adm-tools select {
+            height: 40px; padding: 0 10px; border: 1px solid var(--line, #D9D7D0); border-radius: 10px; font: inherit; font-size: 14px;
+            background: var(--surface, #fff); color: var(--text, #2A2F3A); box-sizing: border-box; }
+        .adm-field textarea { height: 64px; padding: 8px 10px; resize: vertical; }
+        .adm-note { font-size: 12px; color: var(--muted, #6B7280); }
+        .adm-status { font-size: 13px; font-weight: 600; min-height: 18px; }
+        .adm-status.err { color: var(--coral-text, #B3261E); }
+        .adm-status.ok { color: var(--ok, #1a7f37); }
+        .adm-tools { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
+        .adm-tools input { flex: 1; min-width: 200px; }
+        .adm-stats { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+        .adm-stat { padding: 4px 10px; border-radius: 999px; background: var(--bg-soft, #F1EFE9); font-size: 12px; font-weight: 700; }
+        .adm-table-wrap { overflow-x: auto; }
+        .adm-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+        .adm-table th { text-align: left; font-size: 12px; color: var(--muted, #6B7280); font-weight: 700; padding: 8px; border-bottom: 1px solid var(--line, #D9D7D0); white-space: nowrap; }
+        .adm-table td { padding: 10px 8px; border-bottom: 1px solid var(--line, #D9D7D0); vertical-align: top; }
+        .adm-table tr:hover td { background: var(--bg-soft, #F7F6F2); }
+        .adm-email { font-weight: 700; word-break: break-all; }
+        .adm-muted { color: var(--muted, #6B7280); font-size: 12px; }
+        .adm-pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: #EEF2F7; color: #344054; }
+        .adm-pill.active { background: #E7F6EC; color: #1a7f37; }
+        .adm-pill.pending { background: #FFF4E0; color: #9A5B00; }
+        .adm-pill.revoked, .adm-pill.expired { background: #FDECEA; color: #B3261E; }
+        .adm-dialog { border: none; border-radius: var(--r-panel, 18px); padding: 0; width: min(560px, calc(100vw - 32px)); box-shadow: 0 24px 60px -20px rgba(0,0,0,.5);
+            background: var(--surface, #fff); color: var(--text, #2A2F3A); }
+        .adm-dialog::backdrop { background: rgba(23,26,33,.6); }
+        .adm-dialog form { padding: 22px; display: flex; flex-direction: column; gap: 14px; }
+        .adm-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+        .adm-quick { display: flex; flex-wrap: wrap; gap: 6px; }
+        .adm-devices { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+        .adm-devices li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid var(--line, #D9D7D0); border-radius: 10px; }
+        .adm-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+        @media (max-width: 640px) { .adm-grid { grid-template-columns: 1fr; } }
+    </style>
+</head>
+<body class="page-list">
+
+    <header class="appbar">
+        <a class="appbar-logo" href="index.html" aria-label="Rxalign ana sayfa"><img class="logo-full" src="images/rxalign-logo.png" alt="Rxalign"><img class="logo-mark" src="images/rxalign-mark.png" alt=""></a>
+        <div class="appbar-actions">
+            <span class="adm-muted" data-rx-account></span>
+            <a class="btn btn-ghost btn-sm" href="#" data-rx-signout>Çıkış</a>
+        </div>
+    </header>
+
+    <main class="adm-main" id="admMain" hidden>
+        <div>
+            <h1>Yönetim</h1>
+            <p class="adm-sub">Hesaplar, deneme süreleri ve tarayıcı sınırları. Hasta kayıtları bu sayfada görünmez.</p>
+        </div>
+
+        <section class="adm-card" aria-labelledby="cfgTitle">
+            <h2 id="cfgTitle">Yeni kayıt ayarları</h2>
+            <form id="cfgForm" class="adm-row">
+                <label class="adm-field">Yeni kayıt
+                    <select id="cfgSignup">
+                        <option value="open">Açık: otomatik deneme</option>
+                        <option value="approval">Onayla: bekliyor olarak açılır</option>
+                        <option value="closed">Kapalı</option>
+                    </select>
+                </label>
+                <label class="adm-field">Deneme süresi (gün)
+                    <input id="cfgTrialDays" type="number" min="1" max="365" step="1" value="14">
+                </label>
+                <label class="adm-field">Varsayılan tarayıcı sınırı
+                    <input id="cfgDevices" type="number" min="0" step="1" value="3">
+                </label>
+                <button type="submit" class="btn btn-primary">Kaydet</button>
+            </form>
+            <p class="adm-note">Tarayıcı sınırı 0 ise sınırsız. Ayar kaydedilmeden Google ile yeni kayıt açılamaz.</p>
+            <div class="adm-status" id="cfgStatus" role="status"></div>
+        </section>
+
+        <section class="adm-card" aria-labelledby="usersTitle">
+            <h2 id="usersTitle">Hesaplar</h2>
+            <div class="adm-tools">
+                <input id="usersSearch" type="search" placeholder="E-posta, ad ya da klinik ara">
+                <select id="usersFilter" aria-label="Süzgeç">
+                    <option value="all">Hepsi</option>
+                    <option value="pending">Onay bekleyen</option>
+                    <option value="trial">Denemede</option>
+                    <option value="expired">Süresi dolan</option>
+                    <option value="revoked">Kapatılan</option>
+                </select>
+                <button type="button" class="btn btn-outline btn-sm" id="usersReload">Yenile</button>
+            </div>
+            <div class="adm-stats" id="usersStats"></div>
+            <div class="adm-table-wrap">
+                <table class="adm-table">
+                    <thead><tr><th>Hesap</th><th>Klinik</th><th>Plan</th><th>Durum</th><th>Bitiş</th><th>Tarayıcı</th><th>Son görülme</th><th></th></tr></thead>
+                    <tbody id="usersBody"><tr><td colspan="8" class="adm-muted">Yükleniyor…</td></tr></tbody>
+                </table>
+            </div>
+            <div class="adm-status" id="usersStatus" role="status"></div>
+        </section>
+    </main>
+
+    <dialog class="adm-dialog" id="editDialog">
+        <form method="dialog" id="editForm">
+            <div>
+                <h2 id="editTitle" style="margin:0">Hesap</h2>
+                <div class="adm-muted" id="editMeta"></div>
+            </div>
+            <div class="adm-grid">
+                <label class="adm-field">Durum
+                    <select id="editStatus">
+                        <option value="active">Etkin</option>
+                        <option value="pending">Onay bekliyor</option>
+                        <option value="revoked">Kapalı</option>
+                    </select>
+                </label>
+                <label class="adm-field">Plan
+                    <select id="editPlan">
+                        <option value="trial">Deneme</option>
+                        <option value="free">Ücretsiz</option>
+                        <option value="paid">Ücretli</option>
+                        <option value="admin">Yönetici</option>
+                    </select>
+                </label>
+                <label class="adm-field">Bitiş tarihi (boş = süresiz)
+                    <input id="editExpires" type="date">
+                </label>
+                <label class="adm-field">Tarayıcı sınırı (0 = sınırsız)
+                    <input id="editMaxDevices" type="number" min="0" step="1">
+                </label>
+                <label class="adm-field">Klinik kimliği
+                    <input id="editClinic" type="text" autocomplete="off" spellcheck="false">
+                </label>
+                <label class="adm-field">Rol
+                    <select id="editRole">
+                        <option value="owner">Sahip</option>
+                        <option value="member">Üye</option>
+                    </select>
+                </label>
+            </div>
+            <div class="adm-quick">
+                <button type="button" class="btn btn-outline btn-sm" data-extend="14">+14 gün</button>
+                <button type="button" class="btn btn-outline btn-sm" data-extend="30">+30 gün</button>
+                <button type="button" class="btn btn-outline btn-sm" data-extend="365">+1 yıl</button>
+                <button type="button" class="btn btn-outline btn-sm" data-extend="0">Süresiz</button>
+            </div>
+            <p class="adm-note">Klinik kimliği aynı olan hesaplar aynı hasta kayıtlarını görür. Bir hesabı başka bir kliniğe almak, o kliniğin tüm kayıtlarını ona açar.</p>
+            <label class="adm-field">Not
+                <textarea id="editNote" maxlength="500"></textarea>
+            </label>
+            <div>
+                <div class="adm-field" style="margin-bottom:6px">Kayıtlı tarayıcılar</div>
+                <ul class="adm-devices" id="editDevices"></ul>
+            </div>
+            <div class="adm-status" id="editStatusMsg" role="status"></div>
+            <div class="adm-actions">
+                <button type="button" class="btn btn-ghost" id="editCancel">Vazgeç</button>
+                <button type="submit" class="btn btn-primary" id="editSave">Kaydet</button>
+            </div>
+        </form>
+    </dialog>
+
+    <script>window.RX_AUTH_ADMIN = true;</script>
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
+    <script src="firebase-config.js"></script>
+    <script src="js/auth.js"></script>
+    <script>
+    (function () {
+        'use strict';
+        const DAY = 24 * 60 * 60 * 1000;
+        const $ = id => document.getElementById(id);
+        const store = () => firebase.firestore();
+        const FieldValue = firebase.firestore.FieldValue;
+        const STATUS = { active: 'Etkin', pending: 'Onay bekliyor', revoked: 'Kapalı' };
+        const PLAN = { trial: 'Deneme', free: 'Ücretsiz', paid: 'Ücretli', admin: 'Yönetici' };
+        let users = [];
+        let editing = null;
+
+        const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        const millis = t => (t && typeof t.toMillis === 'function') ? t.toMillis() : (t && typeof t.seconds === 'number' ? t.seconds * 1000 : null);
+        const fmtDate = ms => ms ? new Date(ms).toLocaleDateString('tr-TR') : '';
+        const fmtDateTime = ms => ms ? new Date(ms).toLocaleString('tr-TR', { dateStyle: 'short', timeStyle: 'short' }) : '';
+        function setStatus(el, text, kind) { el.className = 'adm-status' + (kind ? ' ' + kind : ''); el.textContent = text || ''; }
+        function permissionText(err) {
+            return err && err.code === 'permission-denied'
+                ? 'Bu hesabın yönetim yetkisi yok (rxalign_config/admins).'
+                : (err && err.message) || 'İşlem yapılamadı.';
+        }
+
+        // ---- Ayarlar ----
+        async function loadConfig() {
+            try {
+                const snap = await store().collection('rxalign_config').doc('app').get();
+                if (snap.exists) {
+                    const c = snap.data() || {};
+                    $('cfgSignup').value = c.signup || 'open';
+                    $('cfgTrialDays').value = c.trialDays || 14;
+                    $('cfgDevices').value = c.defaultDevices != null ? c.defaultDevices : 3;
+                    setStatus($('cfgStatus'), '');
+                } else {
+                    setStatus($('cfgStatus'), 'Ayar henüz kaydedilmedi: yeni kayıt kapalı sayılır.', 'err');
+                }
+            } catch (err) {
+                setStatus($('cfgStatus'), permissionText(err), 'err');
+            }
+        }
+        $('cfgForm').addEventListener('submit', async e => {
+            e.preventDefault();
+            const data = {
+                signup: $('cfgSignup').value,
+                trialDays: Math.round(Number($('cfgTrialDays').value)),
+                defaultDevices: Math.max(0, Math.round(Number($('cfgDevices').value) || 0)),
+                updatedAt: FieldValue.serverTimestamp()
+            };
+            if (!(data.trialDays >= 1 && data.trialDays <= 365)) { setStatus($('cfgStatus'), 'Deneme süresi 1–365 gün olmalı.', 'err'); return; }
+            try {
+                await store().collection('rxalign_config').doc('app').set(data);
+                setStatus($('cfgStatus'), 'Kaydedildi.', 'ok');
+            } catch (err) {
+                setStatus($('cfgStatus'), permissionText(err), 'err');
+            }
+        });
+
+        // ---- Hesaplar ----
+        function expired(u) { const e = millis(u.expiresAt); return e !== null && e <= Date.now(); }
+        function statusPill(u) {
+            const st = u.status || 'active';
+            if (st === 'active' && expired(u)) return '<span class="adm-pill expired">Süresi doldu</span>';
+            return `<span class="adm-pill ${esc(st)}">${esc(STATUS[st] || st)}</span>`;
+        }
+        function expiryText(u) {
+            const e = millis(u.expiresAt);
+            if (e === null) return '<span class="adm-muted">Süresiz</span>';
+            const left = Math.ceil((e - Date.now()) / DAY);
+            return `${fmtDate(e)}<div class="adm-muted">${left > 0 ? left + ' gün kaldı' : 'doldu'}</div>`;
+        }
+        function matches(u, q, filter) {
+            if (filter === 'pending' && u.status !== 'pending') return false;
+            if (filter === 'trial' && !(u.plan === 'trial' && !expired(u))) return false;
+            if (filter === 'expired' && !expired(u)) return false;
+            if (filter === 'revoked' && u.status !== 'revoked') return false;
+            if (!q) return true;
+            return [u.email, u.name, u.clinicId, u.note].some(v => String(v || '').toLowerCase().includes(q));
+        }
+        function render() {
+            const q = $('usersSearch').value.trim().toLowerCase();
+            const filter = $('usersFilter').value;
+            const list = users.filter(u => matches(u, q, filter));
+            const count = f => users.filter(f).length;
+            $('usersStats').innerHTML = [
+                ['Toplam', users.length],
+                ['Onay bekleyen', count(u => u.status === 'pending')],
+                ['Denemede', count(u => u.plan === 'trial' && !expired(u) && (u.status || 'active') === 'active')],
+                ['Süresi dolan', count(expired)],
+                ['Kapalı', count(u => u.status === 'revoked')]
+            ].map(([k, v]) => `<span class="adm-stat">${k}: ${v}</span>`).join('');
+            if (!list.length) {
+                $('usersBody').innerHTML = '<tr><td colspan="8" class="adm-muted">Hesap yok.</td></tr>';
+                return;
+            }
+            $('usersBody').innerHTML = list.map(u => {
+                const devices = Object.keys(u.devices || {}).length;
+                const max = Number(u.maxDevices) || 0;
+                return `<tr>
+                    <td><div class="adm-email">${esc(u.email || u.id)}</div><div class="adm-muted">${esc(u.name || '')}${u.note ? ' · ' + esc(u.note) : ''}</div></td>
+                    <td>${esc(u.clinicId || '')}<div class="adm-muted">${u.role === 'member' ? 'Üye' : 'Sahip'}</div></td>
+                    <td>${esc(PLAN[u.plan] || u.plan || '')}</td>
+                    <td>${statusPill(u)}</td>
+                    <td>${expiryText(u)}</td>
+                    <td>${devices} / ${max || '∞'}</td>
+                    <td>${esc(fmtDateTime(millis(u.lastSeenAt)))}<div class="adm-muted">kayıt ${esc(fmtDate(millis(u.createdAt)))}</div></td>
+                    <td><button type="button" class="btn btn-outline btn-sm" data-edit="${esc(u.id)}">Düzenle</button></td>
+                </tr>`;
+            }).join('');
+        }
+        async function loadUsers() {
+            setStatus($('usersStatus'), '');
+            try {
+                const snap = await store().collection('rxalign_users').get();
+                users = [];
+                snap.forEach(d => users.push({ id: d.id, ...d.data() }));
+                users.sort((a, b) => (millis(b.createdAt) || 0) - (millis(a.createdAt) || 0));
+                render();
+            } catch (err) {
+                $('usersBody').innerHTML = '';
+                setStatus($('usersStatus'), permissionText(err), 'err');
+            }
+        }
+        $('usersSearch').addEventListener('input', render);
+        $('usersFilter').addEventListener('change', render);
+        $('usersReload').addEventListener('click', loadUsers);
+        $('usersBody').addEventListener('click', e => {
+            const btn = e.target.closest('[data-edit]');
+            if (btn) openEditor(btn.dataset.edit);
+        });
+
+        // ---- Düzenleme ----
+        function toDateInput(ms) {
+            if (!ms) return '';
+            const d = new Date(ms);
+            return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        }
+        function fromDateInput(value) {
+            if (!value) return null;
+            const [y, m, d] = value.split('-').map(Number);
+            return new Date(y, m - 1, d, 23, 59, 0).getTime();
+        }
+        function renderDevices() {
+            const devices = editing.devices || {};
+            const ids = Object.keys(devices);
+            $('editDevices').innerHTML = ids.length ? ids.map(id => {
+                const d = devices[id] || {};
+                const removed = editing.removeDevices.has(id);
+                return `<li${removed ? ' style="opacity:.5;text-decoration:line-through"' : ''}><span>${esc(d.name || 'Tarayıcı')}
+                    <span class="adm-muted">· ${esc(fmtDateTime(millis(d.at)))} · ${esc(id.slice(0, 6))}</span></span>
+                    <button type="button" class="btn btn-ghost btn-sm" data-device="${esc(id)}">${removed ? 'Geri al' : 'Çıkar'}</button></li>`;
+            }).join('') : '<li class="adm-muted">Kayıtlı tarayıcı yok.</li>';
+        }
+        function openEditor(id) {
+            const u = users.find(x => x.id === id);
+            if (!u) return;
+            editing = { ...u, removeDevices: new Set() };
+            $('editTitle').textContent = u.email || u.id;
+            $('editMeta').textContent = `${u.name || ''} · uid ${u.id}`;
+            $('editStatus').value = u.status || 'active';
+            $('editPlan').value = u.plan || 'trial';
+            $('editExpires').value = toDateInput(millis(u.expiresAt));
+            $('editMaxDevices').value = Number(u.maxDevices) || 0;
+            $('editClinic').value = u.clinicId || '';
+            $('editRole').value = u.role === 'member' ? 'member' : 'owner';
+            $('editNote').value = u.note || '';
+            setStatus($('editStatusMsg'), '');
+            renderDevices();
+            $('editDialog').showModal();
+        }
+        $('editDevices').addEventListener('click', e => {
+            const btn = e.target.closest('[data-device]');
+            if (!btn) return;
+            const id = btn.dataset.device;
+            if (editing.removeDevices.has(id)) editing.removeDevices.delete(id); else editing.removeDevices.add(id);
+            renderDevices();
+        });
+        document.querySelectorAll('[data-extend]').forEach(btn => btn.addEventListener('click', () => {
+            const days = Number(btn.dataset.extend);
+            if (!days) { $('editExpires').value = ''; return; }
+            const current = fromDateInput($('editExpires').value);
+            const base = Math.max(Date.now(), current || 0);
+            $('editExpires').value = toDateInput(base + days * DAY);
+        }));
+        $('editCancel').addEventListener('click', () => $('editDialog').close());
+        $('editForm').addEventListener('submit', async e => {
+            e.preventDefault();
+            const clinic = $('editClinic').value.trim();
+            if (!/^[A-Za-z0-9_-]{2,64}$/.test(clinic)) { setStatus($('editStatusMsg'), 'Klinik kimliği harf, rakam, - ya da _ olmalı (2–64).', 'err'); return; }
+            if (clinic !== editing.clinicId &&
+                !confirm(`Bu hesap "${clinic}" kliniğine alınacak ve o kliniğin tüm hasta kayıtlarını görecek. Emin misiniz?`)) return;
+            const exp = fromDateInput($('editExpires').value);
+            const update = {
+                status: $('editStatus').value,
+                plan: $('editPlan').value,
+                expiresAt: exp === null ? null : firebase.firestore.Timestamp.fromMillis(exp),
+                maxDevices: Math.max(0, Math.round(Number($('editMaxDevices').value) || 0)),
+                clinicId: clinic,
+                role: $('editRole').value,
+                note: $('editNote').value.trim()
+            };
+            editing.removeDevices.forEach(id => { update['devices.' + id] = FieldValue.delete(); });
+            $('editSave').disabled = true;
+            try {
+                await store().collection('rxalign_users').doc(editing.id).update(update);
+                $('editDialog').close();
+                await loadUsers();
+            } catch (err) {
+                setStatus($('editStatusMsg'), permissionText(err), 'err');
+            } finally {
+                $('editSave').disabled = false;
+            }
+        });
+
+        RxAuth.ready().then(() => {
+            $('admMain').hidden = false;
+            loadConfig();
+            loadUsers();
+        });
+    })();
+    </script>
+</body>
+</html>

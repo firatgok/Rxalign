@@ -371,10 +371,9 @@
             }
             
             try {
-                const snapshot = await db.collection('invisalign_forms')
-                    .orderBy('createdAt', 'desc')
-                    .get();
-                
+                // Klinik süzgeci zorunlu (kurallar); sıralama burada yapılır.
+                const snapshot = await (await RxAuth.formsQuery()).get();
+
                 allForms = [];
                 snapshot.forEach(doc => {
                     allForms.push({
@@ -382,6 +381,8 @@
                         ...doc.data()
                     });
                 });
+                const when = f => (f.createdAt && f.createdAt.seconds) || Infinity;
+                allForms.sort((a, b) => when(b) - when(a));
                 
                 document.getElementById('loadingDiv').style.display = 'none';
                 document.getElementById('totalCount').textContent = allForms.length;
