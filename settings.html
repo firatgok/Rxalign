@@ -112,12 +112,18 @@
         <!-- Hesap -->
         <section class="settings-section" aria-labelledby="hesapTitle">
             <h2 id="hesapTitle">Hesap</h2>
-            <p class="lead">Bu cihazda açık olan Rxalign hesabı. Hasta kayıtları yalnızca giriş yapmış klinik hesaplarına açılır; hesaplar klinik yöneticisi tarafından Firebase konsolundan açılır ve kapatılır.</p>
+            <p class="lead">Bu cihazda açık olan Rxalign hesabı. Hasta kayıtları yalnızca kliniğe bağlı hesaplara açılır.</p>
             <div class="account-row">
                 <span class="account-email" data-rx-account>…</span>
                 <button type="button" class="btn btn-secondary btn-sm" data-rx-signout>Oturumu kapat</button>
             </div>
-            <p class="settings-note">Oturum kapatılınca bu cihazda formlar ve arşiv yeniden giriş ister. IDS Yardımcısı eklentisi kendi ayar sayfasından ayrıca giriş yapar.</p>
+            <p class="settings-note">Oturum kapatılınca bu cihazda formlar ve arşiv yeniden giriş ister. Bu tarayıcıda IDS Yardımcısı kuruluysa oturum eklentiye kendiliğinden aktarılır.</p>
+        </section>
+
+        <!-- Klinik ve ekip (js/team.js) -->
+        <section class="settings-section" id="teamSection" aria-labelledby="ekibimTitle" hidden>
+            <h2 id="ekibimTitle">Klinik ve ekibim</h2>
+            <div id="teamBody"><p class="settings-note">Yükleniyor…</p></div>
         </section>
 
         <!-- Form varsayılanları -->
@@ -272,6 +278,7 @@
             });
         })();
     </script>
+    <script src="js/team.js"></script>
     <script src="version.js"></script>
 </body>
 </html>

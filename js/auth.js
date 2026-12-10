@@ -1,11 +1,13 @@
 // =====================================================================
 //  Rxalign girişi, lisans ve klinik ayrımı (Firebase Authentication + Firestore)
 //
-//  Giriş: Google (önerilen; ilk girişte deneme süresi başlar) ya da e-posta/şifre
-//  (yönetici tarafından açılmış klinik hesapları).
-//  Hesap kaydı: rxalign_users/<uid> { email, name, clinicId, role, status, plan,
-//  expiresAt, maxDevices, devices, createdAt, lastSeenAt }. Kurallar (firestore.rules)
-//  veriyi bu kayda bağlar: yalnız kendi kliniğinin formları, süresi dolan hesap yalnız okur.
+//  Giriş: Google (önerilen) ya da e-posta/şifre (yönetici tarafından açılmış klinik hesapları).
+//  Google ile ilk girişte seçim: yeni klinik (deneme başlar, kişi sahip olur) ya da mevcut kliniğe katılma
+//  isteği (kliniğin ana e-postası; sahip Ayarlar > Ekibim'den onaylar, js/team.js).
+//  Hesap kaydı: rxalign_users/<uid> { email, name, clinicId, role, status, joinEmail, createdAt, lastSeenAt }.
+//  Klinik kaydı: rxalign_clinics/<clinicId> { name, ownerUid, ownerEmail, plan, status, expiresAt, maxDevices,
+//  devices }. Lisans ve cihaz sınırı kliniğe aittir. Kurallar (firestore.rules) veriyi bunlara bağlar: yalnız kendi
+//  kliniğinin formları, süresi dolan klinik yalnız okur.
 //  Ayarlar: rxalign_config/app { trialDays, signup: open|approval|closed, defaultDevices }.
 //
 //  Yükleme sırası: firebase-app-compat, firebase-auth-compat, firebase-firestore-compat,
@@ -13,8 +15,8 @@
 //  Yönetim sayfası bu dosyadan önce window.RX_AUTH_ADMIN = true koyar: hesap kaydı aranmaz.
 //
 //  Kullanım: [data-rx-account] içine hesap e-postası yazılır, [data-rx-signout] tıklanınca çıkış.
-//  window.RxAuth: { ready(), user(), clinicId(), formsQuery(), settingsRef(name), readOnly(),
-//                   licenseLine(), signOut(), openInIds(), idsProtocolUrl(), extensionSend() }
+//  window.RxAuth: { ready(), user(), account(), clinicId(), formsQuery(), settingsRef(name), readOnly(), isOwner(),
+//                   blockWrite(), licenseLine(), signOut(), openInIds(), idsProtocolUrl(), extensionSend() }
 // =====================================================================
 
 (function () {
@@ -98,6 +100,12 @@
             '#rxAuthGate .rx-auth-foot{font-size:12px;color:var(--muted,#6B7280);display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;}',
             '#rxAuthGate .rx-auth-foot a{color:inherit;}',
             '#rxAuthGate [hidden]{display:none !important;}',
+            '#rxAuthGate .rx-choice{display:flex;flex-direction:column;gap:10px;}',
+            '#rxAuthGate .rx-choice-btn{height:auto;display:flex;flex-direction:column;align-items:flex-start;gap:4px;text-align:left;padding:14px 16px;',
+            'background:var(--surface,#fff);color:var(--text,#2A2F3A);border:1px solid var(--line,#D9D7D0);border-radius:14px;}',
+            '#rxAuthGate .rx-choice-btn:hover:not([disabled]){border-color:var(--accent-from,#E8524C);}',
+            '#rxAuthGate .rx-choice-btn[disabled]{opacity:0.55;cursor:default;}',
+            '#rxAuthGate .rx-choice-btn span{font-size:13px;font-weight:500;color:var(--muted,#6B7280);line-height:1.45;}',
             '#rxLicenseBadge{position:fixed;left:12px;bottom:12px;z-index:9000;padding:6px 12px;border-radius:999px;font:600 12px/1.4 var(--font,system-ui,sans-serif);',
             'background:var(--surface,#fff);color:var(--text,#2A2F3A);border:1px solid var(--line,#D9D7D0);box-shadow:0 6px 18px -10px rgba(0,0,0,0.4);cursor:default;}',
             '#rxLicenseBadge.rx-expired{background:#FDECEA;color:#B3261E;border-color:#F5C2BE;}',
@@ -128,7 +136,7 @@
             '<h2 id="rxAuthTitle">' + (ADMIN_MODE ? 'Rxalign yönetimi' : 'Rxalign girişi') + '</h2>' +
             '<p>' + (ADMIN_MODE
                 ? 'Yönetici Google hesabınızla giriş yapın.'
-                : 'Google hesabınızla giriş yapın. İlk girişte deneme süresi başlar. Oturum bu tarayıcıda açık kalır.') + '</p>' +
+                : 'Google hesabınızla giriş yapın. İlk girişte yeni klinik açabilir ya da kliniğinize katılabilirsiniz. Oturum bu tarayıcıda açık kalır.') + '</p>' +
             '<button type="button" class="rx-auth-google" id="rxAuthGoogle">' + GOOGLE_ICON + '<span>Google ile giriş yap</span></button>' +
             '<div class="rx-auth-error" id="rxAuthError" role="alert"></div>' +
             (ADMIN_MODE ? '' :
@@ -236,13 +244,23 @@
             '<div class="rx-auth-card" role="dialog" aria-modal="true" aria-labelledby="rxAuthTitle">' +
             '<h2 id="rxAuthTitle">' + esc(title) + '</h2>' + bodyHtml +
             (user ? '<p style="font-size:13px">Giriş yapılan hesap: <strong>' + esc(user.email || user.uid) + '</strong></p>' : '') +
+            '<div class="rx-auth-error" id="rxAuthError" role="alert"></div>' +
             '<div class="rx-auth-actions">' +
+            (opts.extra ? '<button type="button" class="rx-auth-link" id="rxAuthExtra">' + esc(opts.extra.label) + '</button>' : '') +
             (opts.retry ? '<button type="button" class="rx-auth-secondary" id="rxAuthRetry">Yeniden dene</button>' : '') +
             '<button type="button" class="rx-auth-submit" id="rxAuthOut">Başka hesapla gir</button>' +
             '</div></div>');
         gate.querySelector('#rxAuthOut').addEventListener('click', function () { signOut(); });
         var retry = gate.querySelector('#rxAuthRetry');
         if (retry) retry.addEventListener('click', function () { location.reload(); });
+        var extra = gate.querySelector('#rxAuthExtra');
+        if (extra) extra.addEventListener('click', function () {
+            extra.disabled = true;
+            Promise.resolve().then(opts.extra.run).catch(function (err) {
+                extra.disabled = false;
+                gate.querySelector('#rxAuthError').textContent = describe(err);
+            });
+        });
     }
 
     function hideGate() {
@@ -269,7 +287,7 @@
         return tellExtension.then(function () { return auth.signOut(); }).then(function () { location.reload(); });
     }
 
-    // ---- Hesap kaydı, deneme, tarayıcı sınırı ----
+    // ---- Hesap kaydı, klinik, lisans, cihaz sınırı ----
     function millis(t) {
         if (!t) return null;
         if (typeof t.toMillis === 'function') return t.toMillis();
@@ -283,41 +301,110 @@
         });
     }
 
-    // Kaydı olmayan hesap: Google ile ilk giriş ise ayarlara göre deneme kaydı açılır.
-    function enroll(user, ref) {
+    function usersRef(uid) { return store().collection('rxalign_users').doc(uid); }
+    function clinicsRef(cid) { return store().collection('rxalign_clinics').doc(cid); }
+
+    // Google ile ilk giriş: yeni klinik mi, var olan kliniğe katılma mı?
+    function showChoice(user, cfg) {
+        var signupOpen = !!cfg && (cfg.signup === 'open' || cfg.signup === 'approval');
+        var days = cfg && Number(cfg.trialDays) || 14;
+        var suggested = user.displayName ? 'Dr. ' + user.displayName.replace(/^Dr\.?\s*/i, '') : '';
+        var gate = mountGate(
+            '<div class="rx-auth-card" role="dialog" aria-modal="true" aria-labelledby="rxAuthTitle">' +
+            '<h2 id="rxAuthTitle">Rxalign\'a hoş geldiniz</h2>' +
+            '<p>Giriş yapılan hesap: <strong>' + esc(user.email || '') + '</strong>. Nasıl devam etmek istersiniz?</p>' +
+            '<div class="rx-choice">' +
+            '<button type="button" class="rx-choice-btn" data-choice="new"' + (signupOpen ? '' : ' disabled') + '>' +
+            '<strong>Yeni klinik oluştur</strong><span>' + (signupOpen
+                ? 'Kayıtlarınız bu hesapta tutulur. ' + days + ' günlük deneme başlar' + (cfg.signup === 'approval' ? ' (onaydan sonra)' : '') + '.'
+                : 'Yeni klinik kaydı şu an kapalı.') + '</span></button>' +
+            '<button type="button" class="rx-choice-btn" data-choice="join"><strong>Mevcut kliniğe katıl</strong>' +
+            '<span>Kliniğinizin kayıtlarını görmek için. Klinik sahibi onaylayınca açılır.</span></button>' +
+            '</div>' +
+            '<form id="rxChoiceNew" hidden><label for="rxClinicName">Klinik adı</label>' +
+            '<input id="rxClinicName" maxlength="120" value="' + esc(suggested) + '" placeholder="ör. Dr. Ayşe Yılmaz Ortodonti">' +
+            '<div class="rx-auth-actions" style="margin-top:12px"><button type="button" class="rx-auth-link" data-back>Geri</button>' +
+            '<button type="submit" class="rx-auth-submit">Kliniği oluştur</button></div></form>' +
+            '<form id="rxChoiceJoin" hidden><label for="rxJoinEmail">Kliniğin ana e-posta adresi</label>' +
+            '<input id="rxJoinEmail" type="email" inputmode="email" maxlength="200" placeholder="kliniğin Rxalign hesabı">' +
+            '<p style="font-size:12px;margin-top:6px">Kliniğin Rxalign\'a giriş yaptığı hesabın e-postası. Klinik sahibi Ayarlar &gt; Ekibim\'den onaylar.</p>' +
+            '<div class="rx-auth-actions" style="margin-top:12px"><button type="button" class="rx-auth-link" data-back>Geri</button>' +
+            '<button type="submit" class="rx-auth-submit">İstek gönder</button></div></form>' +
+            '<div class="rx-auth-error" id="rxAuthError" role="alert"></div>' +
+            '<div class="rx-auth-foot"><button type="button" class="rx-auth-link" id="rxAuthOut" style="padding:0">Başka hesapla gir</button></div>' +
+            '</div>');
+        var error = gate.querySelector('#rxAuthError');
+        var choice = gate.querySelector('.rx-choice');
+        var formNew = gate.querySelector('#rxChoiceNew');
+        var formJoin = gate.querySelector('#rxChoiceJoin');
+        function show(which) {
+            error.textContent = '';
+            choice.hidden = !!which;
+            formNew.hidden = which !== 'new';
+            formJoin.hidden = which !== 'join';
+            var input = which === 'new' ? formNew.querySelector('input') : which === 'join' ? formJoin.querySelector('input') : null;
+            if (input) setTimeout(function () { input.focus(); }, 30);
+        }
+        gate.querySelectorAll('[data-choice]').forEach(function (b) {
+            b.addEventListener('click', function () { show(b.dataset.choice); });
+        });
+        gate.querySelectorAll('[data-back]').forEach(function (b) { b.addEventListener('click', function () { show(null); }); });
+        gate.querySelector('#rxAuthOut').addEventListener('click', function () { signOut(); });
+        function busy(form, on) {
+            var b = form.querySelector('[type=submit]');
+            b.disabled = on;
+        }
+
+        formNew.addEventListener('submit', function (e) {
+            e.preventDefault();
+            var name = formNew.querySelector('input').value.trim();
+            if (name.length < 2) { error.textContent = 'Klinik adını yazın.'; return; }
+            busy(formNew, true);
+            var uid = user.uid;
+            var batch = store().batch();
+            batch.set(usersRef(uid), {
+                email: user.email || '', name: user.displayName || '', clinicId: uid, role: 'owner',
+                status: cfg.signup === 'approval' ? 'pending' : 'active', createdAt: ts(), lastSeenAt: ts()
+            });
+            batch.set(clinicsRef(uid), {
+                name: name.slice(0, 120), ownerUid: uid, ownerEmail: user.email || '', plan: 'trial', status: 'active',
+                // Kural üst sınırı istek anı + trialDays; bilgisayar saati ileride olabilir diye bir saat pay bırakılır.
+                expiresAt: firebase.firestore.Timestamp.fromMillis(Date.now() + days * DAY - 60 * 60 * 1000),
+                maxDevices: Number(cfg.defaultDevices) || 0, devices: {}, createdAt: ts()
+            });
+            batch.commit().then(function () { admit(user); }, function (err) {
+                busy(formNew, false);
+                error.textContent = 'Klinik oluşturulamadı: ' + describe(err);
+            });
+        });
+
+        formJoin.addEventListener('submit', function (e) {
+            e.preventDefault();
+            var target = formJoin.querySelector('input').value.trim().toLowerCase();
+            if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(target)) { error.textContent = 'Geçerli bir e-posta adresi yazın.'; return; }
+            if (target === String(user.email || '').toLowerCase()) { error.textContent = 'Kendi e-postanızı değil, kliniğin ana e-postasını yazın.'; return; }
+            busy(formJoin, true);
+            usersRef(user.uid).set({
+                email: user.email || '', name: user.displayName || '', clinicId: '', role: 'member', status: 'pending',
+                joinEmail: target, createdAt: ts(), lastSeenAt: ts()
+            }).then(function () { admit(user); }, function (err) {
+                busy(formJoin, false);
+                error.textContent = 'İstek gönderilemedi: ' + describe(err);
+            });
+        });
+    }
+
+    // Kaydı olmayan hesap: Google ile girildiyse seçim ekranı, değilse bilgi.
+    function enroll(user) {
         return signInProvider(user).then(function (provider) {
             if (provider !== 'google.com') {
                 showNotice('Bu hesap bir kliniğe bağlı değil',
                     '<p>Hesap kaydı bulunamadı. Google ile giriş yapmayı deneyin ya da klinik yöneticisine başvurun.</p>');
-                return null;
+                return;
             }
             return store().collection('rxalign_config').doc('app').get().then(function (snap) {
-                var cfg = snap.exists ? (snap.data() || {}) : null;
-                if (!cfg || cfg.signup === 'closed') {
-                    showNotice('Yeni kayıt şu an kapalı',
-                        '<p>Rxalign şu an yeni hesap kabul etmiyor. Erişim için iletişime geçin.</p>');
-                    return null;
-                }
-                var days = Number(cfg.trialDays) || 14;
-                var member = {
-                    email: user.email || '',
-                    name: user.displayName || '',
-                    clinicId: user.uid,
-                    role: 'owner',
-                    plan: 'trial',
-                    status: cfg.signup === 'approval' ? 'pending' : 'active',
-                    // Kural üst sınırı istek anı + trialDays; bilgisayar saati ileride olabilir diye bir saat pay bırakılır.
-                    expiresAt: firebase.firestore.Timestamp.fromMillis(Date.now() + days * DAY - 60 * 60 * 1000),
-                    maxDevices: Number(cfg.defaultDevices) || 3,
-                    devices: {},
-                    createdAt: ts(),
-                    lastSeenAt: ts()
-                };
-                return ref.set(member).then(function () {
-                    member.createdAt = firebase.firestore.Timestamp.now();
-                    return member;
-                });
-            });
+                showChoice(user, snap.exists ? (snap.data() || {}) : null);
+            }, function () { showChoice(user, null); });
         });
     }
 
@@ -342,35 +429,42 @@
         return os ? browser + ' · ' + os : browser;
     }
 
-    // Tarayıcıyı hesaba kaydeder. false: sınır dolu (ekran gösterildi). Yazma başarısızsa (ör. ağ) uygulama yine açılır.
-    function registerDevice(user, ref, member) {
+    // Tarayıcıyı kliniğin cihaz listesine kaydeder (sınır kliniğe ait). false: sınır dolu, ekran gösterildi.
+    // Klinik kaydı yoksa (eski klinik) ya da yazma başarısızsa (ör. ağ) uygulama yine açılır.
+    function registerDevice(user, cid, clinic, exists) {
+        if (!exists) return Promise.resolve(true);
         var id = deviceId();
-        var devices = member.devices || {};
-        var max = Number(member.maxDevices) || 0; // 0 = sınırsız
+        var devices = clinic.devices || {};
+        var max = Number(clinic.maxDevices) || 0; // 0 = sınırsız
         var known = Object.prototype.hasOwnProperty.call(devices, id);
         var used = Object.keys(devices);
         if (!known && max > 0 && used.length >= max) {
             var list = used.map(function (k) {
                 var d = devices[k] || {};
                 var at = millis(d.at);
-                return '<li>' + esc(d.name || 'Tarayıcı') + (at ? ' · son ' + new Date(at).toLocaleDateString('tr-TR') : '') + '</li>';
+                return '<li>' + esc(d.name || 'Tarayıcı') + (d.email ? ' · ' + esc(d.email) : '') +
+                    (at ? ' · son ' + new Date(at).toLocaleDateString('tr-TR') : '') + '</li>';
             }).join('');
-            showNotice('Tarayıcı sınırına ulaşıldı',
-                '<p>Bu hesap en fazla ' + max + ' tarayıcıda açılabilir. Kayıtlı tarayıcılar:</p><ul>' + list + '</ul>' +
-                '<p>Birini çıkarmak ya da sınırı artırmak için yöneticiye başvurun. Tarayıcı verisini silmek yeni tarayıcı sayılır.</p>');
+            showNotice('Kliniğin cihaz sınırı doldu',
+                '<p>' + esc(clinic.name || 'Bu klinik') + ' en fazla ' + max + ' tarayıcıda açılabilir. Kayıtlı tarayıcılar:</p><ul>' + list + '</ul>' +
+                '<p>Klinik sahibi Ayarlar &gt; Ekibim\'den kullanılmayan bir tarayıcıyı çıkarabilir. Tarayıcı verisini silmek yeni tarayıcı sayılır.</p>',
+                { retry: true });
             return Promise.resolve(false);
         }
         var seenKey = 'rx_seen_' + user.uid;
         var last = 0;
         try { last = Number(localStorage.getItem(seenKey)) || 0; } catch (e) { /* yoksay */ }
         if (known && Date.now() - last < SEEN_EVERY) return Promise.resolve(true);
-        var update = { lastSeenAt: ts() };
-        update['devices.' + id] = { name: deviceName(), at: ts() };
-        return ref.update(update).then(function () {
+        var update = {};
+        update['devices.' + id] = { name: deviceName(), uid: user.uid, email: user.email || '', at: ts() };
+        return Promise.all([
+            clinicsRef(cid).update(update),
+            usersRef(user.uid).update({ lastSeenAt: ts() })
+        ]).then(function () {
             try { localStorage.setItem(seenKey, String(Date.now())); } catch (e) { /* yoksay */ }
             return true;
         }, function (err) {
-            console.warn('Rxalign: tarayıcı kaydı yazılamadı:', err && err.message);
+            console.warn('Rxalign: cihaz kaydı yazılamadı:', err && err.message);
             return true;
         });
     }
@@ -400,51 +494,85 @@
         if (document.body) apply(); else document.addEventListener('DOMContentLoaded', apply);
     }
 
+    // Klinik kaydı: { exists, data } ya da null (klinik kapatılmış, ekran gösterildi).
+    // Okuma reddedilirse iki durum var: klinik kapatılmış (sürüm 2 kuralları) ya da sürüm 1 kuralları hâlâ yayında
+    // (rxalign_clinics'e kural yok). Ayırmak için kliniğin bir formu denenir: okunuyorsa kayıtsız klinik gibi devam edilir.
+    function readClinic(cid) {
+        return clinicsRef(cid).get().then(function (snap) {
+            return { exists: snap.exists, data: snap.exists ? (snap.data() || {}) : {} };
+        }, function (err) {
+            if (!err || err.code !== 'permission-denied') throw err;
+            return store().collection('invisalign_forms').where('clinicId', '==', cid).limit(1).get().then(function () {
+                return { exists: false, data: {} };
+            }, function () {
+                showNotice('Kliniğin erişimi kapatıldı', '<p>Bu kliniğin Rxalign erişimi kapatılmış. Yeniden açılması için iletişime geçin.</p>');
+                return null;
+            });
+        });
+    }
+
     function admit(user) {
         if (ADMIN_MODE) {
             hideGate();
             fillAccount(user);
-            account = { user: user, member: null, clinicId: null, readOnly: true, plan: null, expiresAt: null };
+            account = { user: user, member: null, clinic: null, clinicId: null, role: null, readOnly: true, plan: null, expiresAt: null };
             resolveReady(account);
             return;
         }
-        var ref = store().collection('rxalign_users').doc(user.uid);
+        var ref = usersRef(user.uid);
         ref.get().then(function (snap) {
-            return snap.exists ? snap.data() : enroll(user, ref);
-        }).then(function (member) {
-            if (!member) return null;
+            if (!snap.exists) return enroll(user);
+            var member = snap.data();
             var status = member.status || 'active';
+            if (status === 'pending' && !member.clinicId && member.joinEmail) {
+                showNotice('Katılma isteğiniz gönderildi',
+                    '<p><strong>' + esc(member.joinEmail) + '</strong> hesabının kliniğine katılma isteğiniz bekliyor. ' +
+                    'Klinik sahibi Ayarlar &gt; Ekibim\'den onaylayınca bu hesapla kliniğin kayıtları açılır.</p>' +
+                    '<p>Onaydan sonra "Yeniden dene"ye basın. Yanlış adres yazdıysanız isteği geri çekip yeniden seçebilirsiniz.</p>',
+                    { retry: true, extra: { label: 'İsteği geri çek', run: function () {
+                        return ref.delete().then(function () { location.reload(); });
+                    } } });
+                return;
+            }
             if (status === 'pending') {
                 showNotice('Hesabınız onay bekliyor',
-                    '<p>Kaydınız alındı. Yönetici onayladığında Rxalign bu hesapla açılacak; onaydan sonra sayfayı yenileyin.</p>',
+                    '<p>Kaydınız alındı. Onaylandığında Rxalign bu hesapla açılacak; onaydan sonra "Yeniden dene"ye basın.</p>',
                     { retry: true });
-                return null;
+                return;
             }
             if (status !== 'active') {
                 showNotice('Erişim kapatıldı', '<p>Bu hesabın Rxalign erişimi kapatılmış. Yeniden açılması için iletişime geçin.</p>');
-                return null;
+                return;
             }
             if (!member.clinicId) {
                 showNotice('Bu hesap bir kliniğe bağlı değil', '<p>Hesap kaydında klinik bilgisi yok. Yöneticiye başvurun.</p>');
-                return null;
+                return;
             }
-            return registerDevice(user, ref, member).then(function (ok) { return ok ? member : null; });
-        }).then(function (member) {
-            if (!member) return;
-            var expiresAt = millis(member.expiresAt);
-            account = {
-                user: user,
-                member: member,
-                clinicId: member.clinicId,
-                plan: member.plan || '',
-                expiresAt: expiresAt,
-                readOnly: expiresAt !== null && expiresAt <= Date.now()
-            };
-            hideGate();
-            fillAccount(user);
-            showBadge(account);
-            resolveReady(account);
-            syncExtension(user);
+            var cid = member.clinicId;
+            return readClinic(cid).then(function (found) {
+                if (!found) return;
+                var clinic = found.data;
+                return registerDevice(user, cid, clinic, found.exists).then(function (ok) {
+                    if (!ok) return;
+                    var expiresAt = millis(clinic.expiresAt);
+                    account = {
+                        user: user,
+                        member: member,
+                        clinic: found.exists ? clinic : null,
+                        clinicId: cid,
+                        clinicName: clinic.name || '',
+                        role: member.role || 'owner',
+                        plan: clinic.plan || '',
+                        expiresAt: expiresAt,
+                        readOnly: expiresAt !== null && expiresAt <= Date.now()
+                    };
+                    hideGate();
+                    fillAccount(user);
+                    showBadge(account);
+                    resolveReady(account);
+                    syncExtension(user);
+                });
+            });
         }).catch(function (err) {
             console.error('Rxalign hesap kaydı okunamadı:', err);
             showNotice('Hesap bilgisi okunamadı',
@@ -539,6 +667,14 @@
         });
     }
 
+    // Yalnız yerel geliştirmede: ?rxdemo=choice seçim ekranını sahte hesapla gösterir (yazma yapılamaz, giriş yok).
+    if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname) && /[?&]rxdemo=choice\b/.test(location.search)) {
+        var demoUser = { uid: 'demo', email: 'hekim@example.com', displayName: 'Ayşe Yılmaz' };
+        var showDemo = function () { showChoice(demoUser, { signup: 'open', trialDays: 14, defaultDevices: 5 }); };
+        if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', showDemo); else showDemo();
+        return;
+    }
+
     auth.onAuthStateChanged(function (user) {
         if (user) {
             if (sawSignedOut) { location.reload(); return; }
@@ -576,6 +712,7 @@
         formsQuery: formsQuery,
         settingsRef: settingsRef,
         readOnly: function () { return !!(account && account.readOnly); },
+        isOwner: function () { return !!(account && account.role === 'owner'); },
         // Süresi dolan hesapta yazma öncesi: true dönerse uyarı gösterildi, işlem yapılmamalı.
         blockWrite: function () {
             if (!(account && account.readOnly)) return false;

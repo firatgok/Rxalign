@@ -1,24 +1,29 @@
 rules_version = '2';
 
-// Rxalign Firestore kuralları, sürüm 2: klinik ayrımı + deneme/lisans + yönetim (proje: invisalign-forms).
+// Rxalign Firestore kuralları, sürüm 2: klinik ayrımı + klinik lisansı + katılma isteği + yönetim (proje: invisalign-forms).
 // Yayınlama: Firebase konsolu > Firestore Database > Rules > bu dosyanın içeriğini yapıştır > Publish
 // (ya da `firebase deploy --only firestore:rules`; firebase.json bu dosyayı gösterir).
 // Önceki sürümler: docs/firestore.rules.onceki-2026-02-10.txt (herkese açık), git geçmişinde sürüm 1 (yalnız üyelik).
+// Sınamalar: tools/rules-test (emülatör).
 //
+// Klinik kaydı rxalign_clinics/<clinicId>:
+//   name, ownerUid, ownerEmail, plan (trial|free|paid|admin), status (active|revoked), expiresAt (yoksa/null süresiz),
+//   maxDevices (0 = sınırsız), devices { <tarayıcı kimliği>: {name, uid, email, at} }, createdAt, note.
+//   Klinik kaydı olmayan klinik (eski 'fgo') etkin ve süresiz sayılır; kliniğe hesap yalnız yönetici ya da sahip bağlar.
 // Hesap kaydı rxalign_users/<uid>:
-//   email, name, clinicId, role (owner|member), status (active|pending|revoked), plan (trial|free|paid|admin),
-//   expiresAt (timestamp; yoksa ya da null ise süresiz), maxDevices (0 = sınırsız), devices { <tarayıcı kimliği>: {name, at} },
-//   createdAt, lastSeenAt, note.
-// Kurallar:
-//   - Formlar ve ayarlar yalnız aynı klinikteki etkin hesaplara açıktır (clinicId eşleşmesi).
-//   - Süresi dolan hesap kendi kliniğinin kayıtlarını okur, yazamaz.
-//   - Google ile ilk kez giren kişi yalnız kendi kliniğinde (clinicId = uid), rxalign_config/app ayarlarının izin verdiği
-//     deneme kaydını kendisi açabilir. Başka bir kliniğe kendini ekleyemez.
-//   - Yönetim: rxalign_config/admins belgesindeki e-postalar (yalnız konsoldan yazılır) hesap kayıtlarını ve ayarları
-//     yönetir; hasta formlarına yönetici olarak erişemez.
+//   email, name, clinicId ('' = bağlı değil), role (owner|member), status (active|pending|revoked), joinEmail (katılma
+//   isteğinde kliniğin ana e-postası), createdAt, lastSeenAt, note.
 //
-// SIRALAMA: Bu sürüm, tüm formlara clinicId yazıldıktan (göç) ve eklentinin klinik süzgeçli sürümü sahadaki
-// bilgisayarlara kurulduktan SONRA yayınlanır (docs/lisans-plani.md).
+// İlkeler:
+//   - Formlar ve ayarlar yalnız aynı klinikteki etkin hesaplara açıktır. Süresi dolan klinik okur, yazamaz.
+//   - Google ile ilk girişte kişi ya kendi kliniğini açar (deneme, rxalign_config/app sınırlarıyla) ya da bir kliniğe katılma
+//     isteği bırakır. İsteği yalnız o kliniğin sahibi (ana e-postası isteğe yazılan hesap) onaylar; onaya kadar hiçbir şey görmez.
+//   - Cihaz (tarayıcı) sınırı kliniğe aittir: üyeler yalnız ekler, sahip ve yönetici çıkarır.
+//   - Yönetim: rxalign_config/admins belgesindeki e-postalar (yalnız konsoldan yazılır) klinikleri, hesapları ve ayarları
+//     yönetir; hasta formlarını göremez.
+//
+// SIRALAMA: tüm formlara clinicId yazıldıktan (göç) ve eklentinin klinik süzgeçli sürümü sahadaki bilgisayarlara
+// kurulduktan SONRA yayınlanır (docs/lisans-plani.md).
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -31,83 +36,183 @@ service cloud.firestore {
       return /databases/$(database)/documents/rxalign_users/$(uid);
     }
 
+    function clinicPath(cid) {
+      return /databases/$(database)/documents/rxalign_clinics/$(cid);
+    }
+
     function isAdmin() {
       return signedIn()
         && request.auth.token.email_verified == true
         && request.auth.token.email in get(/databases/$(database)/documents/rxalign_config/admins).data.emails;
     }
 
-    // Etkin hesabın kaydı (yoksa null). Eski kayıtlarda status yoksa etkin sayılır.
+    function googleVerified() {
+      return request.auth.token.firebase.sign_in_provider == 'google.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    // Giriş yapan hesabın kaydı (yoksa null)
     function me() {
       return signedIn() && exists(userPath(request.auth.uid))
         ? get(userPath(request.auth.uid)).data
         : null;
     }
 
+    // Klinik kaydı (yoksa boş harita: etkin ve süresiz)
+    function clinicOf(cid) {
+      return exists(clinicPath(cid)) ? get(clinicPath(cid)).data : {};
+    }
+
     function activeMember(u) {
       return u != null && u.get('status', 'active') == 'active' && u.get('clinicId', '') != '';
     }
 
-    function unexpired(u) {
-      return u.get('expiresAt', null) == null || u.expiresAt > request.time;
+    function clinicActive(c) {
+      return c.get('status', 'active') == 'active';
+    }
+
+    function clinicUnexpired(c) {
+      return c.get('expiresAt', null) == null || c.expiresAt > request.time;
     }
 
     // Kendi kliniğinin kaydını okuyabilir mi
-    function canRead(clinicId) {
+    function canRead(cid) {
       let u = me();
-      return activeMember(u) && u.clinicId == clinicId;
+      return activeMember(u) && u.clinicId == cid && clinicActive(clinicOf(cid));
     }
 
-    // Kendi kliniğine yazabilir mi (süre dolmamış)
-    function canWrite(clinicId) {
+    // Kendi kliniğine yazabilir mi (klinik süresi dolmamış)
+    function canWrite(cid) {
       let u = me();
-      return activeMember(u) && u.clinicId == clinicId && unexpired(u);
+      let c = clinicOf(cid);
+      return activeMember(u) && u.clinicId == cid && clinicActive(c) && clinicUnexpired(c);
+    }
+
+    // Bu kliniğin etkin sahibi mi
+    function ownerOf(cid) {
+      let u = me();
+      return activeMember(u) && u.get('role', '') == 'owner' && u.clinicId == cid;
+    }
+
+    // Bu katılma isteği bana (kliniğimin ana e-postasına) mı gönderilmiş
+    function requestToMe(d) {
+      let u = me();
+      return activeMember(u) && u.get('role', '') == 'owner'
+        && d.get('joinEmail', '') != '' && d.get('joinEmail', '') == u.get('email', '').lower();
     }
 
     function appConfig() {
       return get(/databases/$(database)/documents/rxalign_config/app).data;
     }
 
-    // Google ile ilk girişte kişinin kendi açtığı deneme kaydı
-    function validTrial(uid) {
+    // ---- Kendi kendine kayıt (Google ile ilk giriş) ----
+
+    // Yeni klinik açan kişinin hesap kaydı (klinik kaydıyla aynı toplu yazmada)
+    function validNewOwner(uid) {
       let d = request.resource.data;
       let c = appConfig();
-      return request.auth.uid == uid
-        && request.auth.token.firebase.sign_in_provider == 'google.com'
-        && request.auth.token.email_verified == true
+      return request.auth.uid == uid && googleVerified()
         && c.signup in ['open', 'approval']
-        && d.keys().hasOnly(['email', 'name', 'clinicId', 'role', 'plan', 'status', 'expiresAt', 'maxDevices',
-                             'devices', 'createdAt', 'lastSeenAt'])
+        && d.keys().hasOnly(['email', 'name', 'clinicId', 'role', 'status', 'createdAt', 'lastSeenAt'])
         && d.email == request.auth.token.email
         && d.name is string && d.name.size() <= 200
         && d.clinicId == uid
         && d.role == 'owner'
-        && d.plan == 'trial'
         && d.status == (c.signup == 'open' ? 'active' : 'pending')
+        && d.createdAt == request.time
+        && d.lastSeenAt == request.time
+        && existsAfter(clinicPath(uid));
+    }
+
+    // Yeni kliniğin kaydı: deneme süresi ve cihaz sınırı ayarlardan
+    function validNewClinic(cid) {
+      let d = request.resource.data;
+      let c = appConfig();
+      return signedIn() && request.auth.uid == cid && googleVerified()
+        && c.signup in ['open', 'approval']
+        && d.keys().hasOnly(['name', 'ownerUid', 'ownerEmail', 'plan', 'status', 'expiresAt', 'maxDevices', 'devices', 'createdAt'])
+        && d.name is string && d.name.size() >= 2 && d.name.size() <= 120
+        && d.ownerUid == cid
+        && d.ownerEmail == request.auth.token.email
+        && d.plan == 'trial'
+        && d.status == 'active'
         && d.expiresAt is timestamp
         && d.expiresAt <= request.time + duration.value(c.trialDays, 'd')
         && d.maxDevices == c.defaultDevices
         && d.devices == {}
         && d.createdAt == request.time
+        && getAfter(userPath(cid)).data.clinicId == cid;
+    }
+
+    // Kliniğe katılma isteği: bağlı değil, bekliyor; kliniğin ana e-postası küçük harfle
+    function validJoinRequest(uid) {
+      let d = request.resource.data;
+      return request.auth.uid == uid && googleVerified()
+        && d.keys().hasOnly(['email', 'name', 'clinicId', 'role', 'status', 'joinEmail', 'createdAt', 'lastSeenAt'])
+        && d.email == request.auth.token.email
+        && d.name is string && d.name.size() <= 200
+        && d.clinicId == ''
+        && d.role == 'member'
+        && d.status == 'pending'
+        && d.joinEmail is string && d.joinEmail.size() >= 5 && d.joinEmail.size() <= 200
+        && d.joinEmail == d.joinEmail.lower()
+        && d.joinEmail != d.email.lower()
+        && d.createdAt == request.time
         && d.lastSeenAt == request.time;
     }
 
-    // Kişinin kendi kaydında değiştirebildikleri: tarayıcı ekleme (çıkarma yalnız yönetici), son görülme
+    // Kişinin kendi kaydında değiştirebildiği: son görülme
     function validSelfUpdate() {
-      let before = resource.data.get('devices', {});
-      let after = request.resource.data.get('devices', {});
-      let max = resource.data.get('maxDevices', 0);
-      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['devices', 'lastSeenAt'])
-        && after.keys().hasAll(before.keys())
-        && (max == 0 || after.size() <= max)
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastSeenAt'])
         && request.resource.data.lastSeenAt == request.time;
     }
 
+    // Sahip katılma isteğini onaylar: hesap kendi kliniğine üye olarak bağlanır
+    function validApproval() {
+      let after = request.resource.data;
+      return requestToMe(resource.data)
+        && resource.data.status == 'pending'
+        && resource.data.get('clinicId', '') == ''
+        && after.diff(resource.data).affectedKeys().hasOnly(['clinicId', 'status', 'role', 'joinEmail'])
+        && after.clinicId == me().clinicId
+        && after.status == 'active'
+        && after.role == 'member'
+        && !('joinEmail' in after);
+    }
+
     match /rxalign_users/{uid} {
-      allow get: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow get: if signedIn() && (request.auth.uid == uid || isAdmin()
+                    || ownerOf(resource.data.get('clinicId', '')) || requestToMe(resource.data));
+      allow list: if isAdmin() || ownerOf(resource.data.get('clinicId', '')) || requestToMe(resource.data);
+      allow create: if validNewOwner(uid) || validJoinRequest(uid) || isAdmin();
+      allow update: if (signedIn() && request.auth.uid == uid && validSelfUpdate())
+                    || validApproval()
+                    || isAdmin();
+      // Kişi bekleyen isteğini geri çeker; sahip isteği reddeder ya da üyeyi çıkarır; yönetici her şeyi.
+      allow delete: if (signedIn() && request.auth.uid == uid && resource.data.status == 'pending'
+                        && resource.data.get('clinicId', '') == '')
+                    || (requestToMe(resource.data) && resource.data.status == 'pending')
+                    || (resource.data.get('role', '') == 'member' && request.auth.uid != uid
+                        && ownerOf(resource.data.get('clinicId', '')))
+                    || isAdmin();
+    }
+
+    match /rxalign_clinics/{cid} {
+      allow get: if canRead(cid) || isAdmin();
       allow list: if isAdmin();
-      allow create: if validTrial(uid) || isAdmin();
-      allow update: if (signedIn() && request.auth.uid == uid && validSelfUpdate()) || isAdmin();
+      allow create: if validNewClinic(cid) || isAdmin();
+      // Cihaz listesi: üye yalnız ekler, sahip ekler/çıkarır (ve klinik adını değiştirir); sınır aşılamaz.
+      allow update: if isAdmin()
+        || (canRead(cid)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(
+                 ownerOf(cid) ? ['devices', 'name'] : ['devices'])
+            && (ownerOf(cid) || request.resource.data.get('devices', {}).keys().hasAll(resource.data.get('devices', {}).keys()))
+            && (resource.data.get('maxDevices', 0) == 0
+                || request.resource.data.get('devices', {}).size() <= resource.data.get('maxDevices', 0)
+                || request.resource.data.get('devices', {}).size() < resource.data.get('devices', {}).size())
+            && (!('name' in request.resource.data)
+                || (request.resource.data.name is string && request.resource.data.name.size() >= 2
+                    && request.resource.data.name.size() <= 120)));
       allow delete: if isAdmin();
     }
 
@@ -131,9 +236,9 @@ service cloud.firestore {
 
     // Klinik ayarları: <ad>_<clinicId> (form_defaults_fgo, ui_fgo ...).
     match /rxalign_settings/{docId} {
-      allow read: if signedIn() && me() != null && docId in ['ui_' + me().clinicId, 'form_defaults_' + me().clinicId]
+      allow read: if me() != null && docId in ['ui_' + me().clinicId, 'form_defaults_' + me().clinicId]
         && canRead(me().clinicId);
-      allow write: if signedIn() && me() != null && docId in ['ui_' + me().clinicId, 'form_defaults_' + me().clinicId]
+      allow write: if me() != null && docId in ['ui_' + me().clinicId, 'form_defaults_' + me().clinicId]
         && canWrite(me().clinicId);
     }
 
