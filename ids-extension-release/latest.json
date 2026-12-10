@@ -1,6 +1,6 @@
 {
-  "version": "0.35.3",
-  "url": "https://raw.githubusercontent.com/firatgok/Rxalign/main/ids-extension-release/ids-yardimcisi-0.35.3.zip",
-  "notes": "0.35.3: IDS'in yenilenen tedavi seçenekleri (paket seçim) ekranına uyum. Hasta tipi süzgeci (Yetişkinim / Ergenler / Çocuk) kayıtlı forma göre kendiliğinden seçilir, kayıtlı formdaki paketin kartı turuncu çerçeveyle gösterilir; paketi yine siz seçersiniz. Önceki sürüm bu ekranda 'Kayıtlı form aranıyor…' yazısında kalıyordu.",
-  "at": "2026-11-13T20:23:35.661Z"
+  "version": "0.35.4",
+  "url": "https://raw.githubusercontent.com/firatgok/Rxalign/main/ids-extension-release/ids-yardimcisi-0.35.4.zip",
+  "notes": "Formlar yalnız hesabın kliniğinden listelenir (Rxalign klinik ayrımı)",
+  "at": "2026-12-10T19:39:18.365Z"
 }
